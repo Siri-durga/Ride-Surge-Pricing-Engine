@@ -1,0 +1,133 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.3.0
+    ports:
+      - "2181:2181"
+    environment:
+      - ZOOKEEPER_CLIENT_PORT=2181
+      - ZOOKEEPER_TICK_TIME=2000
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/2181"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.3.0
+    ports:
+      - "9092:9092"
+    environment:
+      - KAFKA_BROKER_ID=1
+      - KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/9092"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  database:
+    image: postgres:15-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=pricing_db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pricing_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  producer:
+    build: .
+    command: npm run producer
+    environment:
+      - KAFKA_BROKER_URL=kafka:29092
+      - DB_HOST=database
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_NAME=pricing_db
+    depends_on:
+      kafka:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs = require('fs'); const stat = fs.statSync('/tmp/producer-heartbeat'); if (Date.now() - stat.mtimeMs < 15000) process.exit(0); else process.exit(1);"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  pricing-engine-consumer:
+    build: .
+    command: npm run pricing-engine
+    environment:
+      - KAFKA_BROKER_URL=kafka:29092
+      - DB_HOST=database
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_NAME=pricing_db
+    depends_on:
+      kafka:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs = require('fs'); const stat = fs.statSync('/tmp/pricing-engine-heartbeat'); if (Date.now() - stat.mtimeMs < 15000) process.exit(0); else process.exit(1);"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  analytics-recorder-consumer:
+    build: .
+    command: npm run analytics-recorder
+    environment:
+      - KAFKA_BROKER_URL=kafka:29092
+      - DB_HOST=database
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_NAME=pricing_db
+    depends_on:
+      kafka:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs = require('fs'); const stat = fs.statSync('/tmp/analytics-recorder-heartbeat'); if (Date.now() - stat.mtimeMs < 15000) process.exit(0); else process.exit(1);"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  api:
+    build: .
+    command: npm run api
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - KAFKA_BROKER_URL=kafka:29092
+      - DB_HOST=database
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_NAME=pricing_db
+    depends_on:
+      kafka:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/zones/live', (r) => { if (r.statusCode === 200) process.exit(0); else process.exit(1); }).on('error', () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

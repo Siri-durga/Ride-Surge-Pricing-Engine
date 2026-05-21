@@ -1,0 +1,19 @@
+{
+  "name": "ride-surge-pricing-engine",
+  "version": "1.0.0",
+  "description": "Real-Time Ride-Surge Pricing Engine with Kafka",
+  "main": "index.js",
+  "scripts": {
+    "producer": "node src/producer.js",
+    "pricing-engine": "node src/pricing-engine.js",
+    "analytics-recorder": "node src/analytics-recorder.js",
+    "api": "node src/api.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "kafkajs": "^2.2.4",
+    "pg": "^8.11.5",
+    "uuid": "^9.0.1"
+  }
+}
